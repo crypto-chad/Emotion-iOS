@@ -1,0 +1,127 @@
+# Emotion: builds the app for the iPhone simulator, starts it there and saves a screenshot.
+#
+# Started by hand or through the API, never by a push: the free plan has 250 minutes a month.
+# Codemagic only saves the cache of a run that succeeds, so a failed or unfinished build doesn't
+# fail the run. READ out/summary.txt FOR THE RESULT: a green run doesn't mean the app was built.
+workflows:
+  simulator-build:
+    name: Simulator build
+    instance_type: mac_mini_m2
+    max_build_duration: 115
+    environment:
+      xcode: 27.1
+      vars:
+        # Submodules are fetched below without their history (one of them is 2 GB with it).
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+        BUILD_LIMIT_MINUTES: "85"
+        BAZEL_CACHE: /Users/builder/telegram-bazel-cache
+        CACHE_ARCHIVE_DIR: /Users/builder/emotion-cache
+    cache:
+      cache_paths:
+        - /Users/builder/emotion-cache
+    scripts:
+      - name: Machine
+        script: |
+          #!/usr/bin/env bash
+          mkdir -p out "$BAZEL_CACHE" "$CACHE_ARCHIVE_DIR"
+          {
+            echo "CPUs: $(sysctl -n hw.ncpu), memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+            sw_vers
+            xcodebuild -version
+            df -h /
+          } | tee out/machine.txt
+
+      - name: Get submodules
+        script: |
+          #!/usr/bin/env bash
+          set -e
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Unpack the Bazel cache
+        script: |
+          #!/usr/bin/env bash
+          if [ -f "$CACHE_ARCHIVE_DIR/bazel.tar.gz" ]; then
+            tar -xzf "$CACHE_ARCHIVE_DIR/bazel.tar.gz" -C "$BAZEL_CACHE" || echo "Cache unreadable, building without it"
+          else
+            echo "No cache yet"
+          fi
+          du -sh "$BAZEL_CACHE"
+
+      - name: Build
+        script: |
+          #!/usr/bin/env bash
+          set -o pipefail
+          START=$(date +%s)
+          (while sleep 60; do
+            echo "MONITOR $(date +%H:%M) disk free $(df -h / | awk 'NR==2{print $4}'), $(memory_pressure | grep 'free percentage'), $(sysctl -n vm.swapusage)"
+          done) &
+          MONITOR=$!
+          (sleep $(( BUILD_LIMIT_MINUTES * 60 )); touch out/timed-out; pkill -INT -f bazel) &
+          LIMIT=$!
+
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --cacheDir="$BAZEL_CACHE" \
+            build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=debug_sim_arm64 \
+            --buildNumber=1 2>&1 | tee out/build.log
+          STATUS=$?
+          kill $MONITOR $LIMIT 2>/dev/null
+
+          if [ $STATUS -eq 0 ]; then RESULT=BUILT; elif [ -f out/timed-out ]; then RESULT=TIMED_OUT; else RESULT=FAILED; fi
+          {
+            echo "build: $RESULT (exit $STATUS)"
+            echo "build minutes: $(( ($(date +%s) - START) / 60 ))"
+            echo "bazel cache: $(du -sh "$BAZEL_CACHE" | cut -f1)"
+            echo "disk free: $(df -h / | awk 'NR==2{print $4}')"
+          } | tee out/summary.txt
+          cp "$(readlink bazel-out)/../../../command.profile.gz" out/ 2>/dev/null
+          exit 0
+
+      - name: Start in the simulator
+        ignore_failure: true
+        script: |
+          #!/usr/bin/env bash
+          set -e
+          if ! grep -q "build: BUILT" out/summary.txt; then echo "Nothing to start"; exit 0; fi
+          echo "launch: FAILED" > out/launch.txt
+          mkdir -p /tmp/app
+          unzip -q bazel-bin/Telegram/Telegram.ipa -d /tmp/app
+          APP=$(ls -d /tmp/app/Payload/*.app)
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          DEVICE="iPhone 17"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
+          sleep 20
+          xcrun simctl io "$DEVICE" screenshot out/launch.png
+          # Still running after 20 s, so it didn't crash on start.
+          if xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE_ID"; then
+            echo "launch: RUNNING" > out/launch.txt
+          else
+            echo "launch: CRASHED" > out/launch.txt
+          fi
+          cat out/launch.txt
+
+      - name: Pack the Bazel cache
+        ignore_failure: true
+        script: |
+          #!/usr/bin/env bash
+          # The free plan keeps at most 3 GB. If it doesn't fit, leave out the big files first:
+          # those are mostly linked binaries, which every build makes again anyway.
+          ARCHIVE="$CACHE_ARCHIVE_DIR/bazel.tar.gz"
+          cd "$BAZEL_CACHE"
+          for LIMIT_MB in 100000 20 5 2; do
+            find . -type f -size -${LIMIT_MB}M -print0 | tar --null -T - -czf "$ARCHIVE.new" --options gzip:compression-level=1
+            SIZE_MB=$(( $(stat -f %z "$ARCHIVE.new") / 1048576 ))
+            echo "cache with files under $LIMIT_MB MB: $SIZE_MB MB" | tee -a "$CM_BUILD_DIR/out/summary.txt"
+            if [ $SIZE_MB -lt 2800 ]; then mv "$ARCHIVE.new" "$ARCHIVE"; exit 0; fi
+          done
+          rm -f "$ARCHIVE.new"
+          echo "cache: too big, not updated" | tee -a "$CM_BUILD_DIR/out/summary.txt"
+    artifacts:
+      - out/*
