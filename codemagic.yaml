@@ -2,18 +2,19 @@
 #
 # Started by hand or through the API, never by a push: the free plan has 250 minutes a month.
 # Codemagic only saves the cache of a run that succeeds, so a failed or unfinished build doesn't
-# fail the run. READ out/summary.txt FOR THE RESULT: a green run doesn't mean the app was built.
+# fail the run. It also never replaces a cache: delete the old one before a run whose cache
+# should be kept. READ out/summary.txt FOR THE RESULT: a green run doesn't mean the app was built.
 workflows:
   simulator-build:
     name: Simulator build
     instance_type: mac_mini_m2
-    max_build_duration: 115
+    max_build_duration: 120
     environment:
       xcode: 27.1
       vars:
         # Submodules are fetched below without their history (one of them is 2 GB with it).
         CM_RECURSIVE_SUBMODULE_INIT: "false"
-        BUILD_LIMIT_MINUTES: "85"
+        BUILD_LIMIT_MINUTES: "100"
         BAZEL_CACHE: /Users/builder/telegram-bazel-cache
         CACHE_ARCHIVE_DIR: /Users/builder/emotion-cache
     cache:
@@ -46,6 +47,17 @@ workflows:
           set -e
           xcodebuild -downloadComponent MetalToolchain
           env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metal --version
+
+      - name: Prepare the machine for Telegram's build
+        script: |
+          #!/usr/bin/env bash
+          # TDLib's build uses ccache if the machine has it, but Bazel runs it with a PATH that
+          # doesn't include Homebrew, so it fails to start.
+          rm -f /opt/homebrew/bin/ccache /usr/local/bin/ccache
+          if command -v ccache; then echo "ccache is still there"; exit 1; fi
+          # Telegram's fake provisioning profiles expired on 2026-10-30. The simulator needs none.
+          printf '\nbuild --//Telegram:disableProvisioningProfiles\n' >> .bazelrc
+          tail -2 .bazelrc
 
       - name: Unpack the Bazel cache
         script: |
