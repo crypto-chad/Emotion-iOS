@@ -38,6 +38,15 @@ workflows:
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1 --jobs 8
 
+      - name: Get the Metal toolchain
+        script: |
+          #!/usr/bin/env bash
+          # A separate Xcode download that Codemagic's machines lack. Checked the way Bazel calls
+          # it, with an empty environment, so a problem stops the run before the long build.
+          set -e
+          xcodebuild -downloadComponent MetalToolchain
+          env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metal --version
+
       - name: Unpack the Bazel cache
         script: |
           #!/usr/bin/env bash
@@ -67,6 +76,7 @@ workflows:
             --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=debug_sim_arm64 \
+            --continueOnError \
             --buildNumber=1 2>&1 | tee out/build.log
           STATUS=$?
           kill $MONITOR $LIMIT 2>/dev/null
