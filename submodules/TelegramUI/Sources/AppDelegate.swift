@@ -38,6 +38,7 @@ import UIKitRuntimeUtils
 import StoreKit
 import PhoneNumberFormat
 import AuthorizationUI
+import Emotion
 import ManagedFile
 import DeviceProximity
 import MediaEditor
@@ -259,6 +260,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var authContextValue: UnauthorizedApplicationContext?
     private let authContext = Promise<UnauthorizedApplicationContext?>()
     private let authContextDisposable = MetaDisposable()
+    #if DEBUG
+    private lazy var emotionTestSignIn: EmotionTestSignIn? = EmotionTestSignIn(arguments: ProcessInfo.processInfo.arguments)
+    #endif
     
     private let logoutDisposable = MetaDisposable()
     
@@ -1613,6 +1617,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 |> deliverOnMainQueue).start(next: { _ in
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
+                    #if DEBUG
+                    self.emotionTestSignIn?.start(account: context.account, sharedContext: context.sharedContext, apiId: buildConfig.apiId, apiHash: buildConfig.apiHash)
+                    #endif
                 }))
             } else {
                 authContextReadyDisposable.set(nil)
