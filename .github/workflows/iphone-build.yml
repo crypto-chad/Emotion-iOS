@@ -3,6 +3,9 @@
 #
 # The first build compiles everything and takes hours; later ones reuse its cache. The cache is saved even if the build
 # fails or runs out of time, so the next run goes on from there.
+#
+# Each app is a public release. SideStore on the phone offers it as an update through the source file attached to it:
+# https://github.com/crypto-chad/Emotion-iOS/releases/latest/download/source.json
 name: iPhone build
 
 on:
@@ -57,6 +60,13 @@ jobs:
               assert text.count(argument) == 1, argument
               text = text.replace(argument, '')
           open(path, 'w').write(text)
+
+          # SideStore sees an update only if the version grows.
+          import json
+          versions = json.load(open('versions.json'))
+          versions['app'] += '.${{ github.run_number }}'
+          json.dump(versions, open('versions.json', 'w'), indent=4)
+          print('Version', versions['app'])
           PY
 
       - name: Make the signing files
@@ -122,8 +132,8 @@ jobs:
           echo "Extensions: $(ls "$APP/PlugIns" 2>/dev/null | tr '\n' ' ')"
           codesign -d --entitlements - "$APP"
 
-      - name: Put it in a draft release
-        # Only the repository's owner sees a draft. Without our API credentials the app can't sign in.
+      - name: Publish it
+        # Without our API credentials the app can't sign in.
         env:
           HAS_CREDENTIALS: ${{ secrets.TG_API_ID != '' && secrets.TG_API_HASH != '' }}
           GH_TOKEN: ${{ github.token }}
@@ -133,5 +143,7 @@ jobs:
             exit 0
           fi
           cp bazel-bin/Telegram/Telegram.ipa out/Emotion.ipa
-          gh release create "iphone-${{ github.run_number }}" out/Emotion.ipa --draft --target "$GITHUB_SHA" \
+          TAG="iphone-${{ github.run_number }}"
+          python3 build-system/emotion/make_source.py out/Emotion.ipa "$TAG" out/source.json
+          gh release create "$TAG" out/Emotion.ipa out/source.json --latest --target "$GITHUB_SHA" \
             --title "iPhone build ${{ github.run_number }}" --notes "Install with SideStore."
