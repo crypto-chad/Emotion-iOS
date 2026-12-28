@@ -39,6 +39,8 @@ public final class EmotionStickerVideoView: UIView {
 
     private let createdAt = ProcessInfo.processInfo.systemUptime
     private var videoURL: URL?
+    /// Without a video, looks for one again each time the sticker comes back on screen: the connection may be back.
+    private var shouldFindVideoAgain = false
     /// Keeps Telegram's file readable while it's used: it can be a decrypted temporary copy.
     private var telegramFileLease: AnyObject?
     private let fetchDisposable = MetaDisposable()
@@ -208,8 +210,11 @@ public final class EmotionStickerVideoView: UIView {
                     loopPlayer.play()
                 }
                 EmotionStickerSound.shared.scheduleAutoplay()
-            } else {
+            } else if self.videoURL != nil {
                 self.startLoop()
+            } else if self.shouldFindVideoAgain {
+                self.shouldFindVideoAgain = false
+                self.findVideo()
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + EmotionStickerVideoView.hideDelay) { [weak self] in
@@ -218,6 +223,7 @@ public final class EmotionStickerVideoView: UIView {
                 }
                 EmotionStickerSound.shared.stop(self)
                 self.removeLoop()
+                self.shouldFindVideoAgain = true
             }
         }
     }

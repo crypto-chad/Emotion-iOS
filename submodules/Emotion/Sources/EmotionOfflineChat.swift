@@ -40,9 +40,14 @@ enum EmotionOfflineChat {
             }
             let now = Int32(Date().timeIntervalSince1970)
             transaction.setState(AuthorizedAccountState(isTestingEnvironment: account.testingEnvironment, masterDatacenterId: account.masterDatacenterId, peerId: self.accountPeerId, state: AuthorizedAccountState.State(pts: 1, qts: 1, date: now, seq: 1), invalidatedChannels: []))
-            // The whole history is known, so the chat doesn't wait for Telegram to send the rest.
+            // The chat waits until it knows whether the friend has a business intro.
+            transaction.updatePeerCachedData(peerIds: Set([self.friendPeerId]), update: { _, _ in
+                return CachedUserData().withUpdatedBusinessIntro(nil)
+            })
+            // The whole history is known, so the chat doesn't wait for Telegram to send the rest. Messages are added
+            // "in order", which says that none are missing between them.
             transaction.removeHole(peerId: self.friendPeerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
-            let _ = transaction.addMessages([self.message(id: 1, text: "Offline test chat", media: [])], location: .UpperHistoryBlock)
+            let _ = transaction.addMessages([self.message(id: 1, text: "Offline test chat", media: [])], location: .InOrder)
         }
         |> ignoreValues
 
@@ -84,7 +89,7 @@ enum EmotionOfflineChat {
                 )
                 return self.message(id: video.id, text: video.caption, media: [file])
             }
-            let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
+            let _ = transaction.addMessages(messages, location: .InOrder)
         }
         |> ignoreValues
     }
