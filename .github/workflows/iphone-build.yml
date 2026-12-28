@@ -1,0 +1,137 @@
+# Emotion: builds the app for a real iPhone, to install with SideStore. Started by pushing to `iphone-build`:
+# point that branch at the commit to build. GitHub shows the "Run workflow" button only for workflows on `master`.
+#
+# The first build compiles everything and takes hours; later ones reuse its cache. The cache is saved even if the build
+# fails or runs out of time, so the next run goes on from there.
+name: iPhone build
+
+on:
+  push:
+    branches: [ iphone-build ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iphone-build
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 355
+    env:
+      BAZEL_CACHE: /Users/runner/telegram-bazel-cache
+      BUILD_LIMIT_MINUTES: 285
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get submodules
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Prepare the machine
+        run: |
+          mkdir -p out "$BAZEL_CACHE"
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+          # Building needs more room than this machine has free: the other Xcodes go.
+          KEEP="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          for APP in /Applications/Xcode*.app; do
+            if [ ! -L "$APP" ] && [ "$APP" != "$KEEP" ]; then echo "Removing $APP"; sudo rm -rf "$APP"; fi
+          done
+          sudo xcode-select -s "$KEEP"
+          df -h /
+          # A separate download that some machines lack. Checked the way Bazel calls it, with an empty environment.
+          env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metal --version
+          # TDLib's build uses ccache if the machine has it, but can't start it under Bazel.
+          rm -f /opt/homebrew/bin/ccache /usr/local/bin/ccache
+          # A free Apple ID allows few app ids, and each extension needs one.
+          printf '\nbuild --//Telegram:disableExtensions\n' >> .bazelrc
+          # Debug symbols take several GB and aren't used.
+          python3 - <<'PY'
+          path = 'build-system/Make/Make.py'
+          text = open(path).read()
+          for argument in ["'--apple_generate_dsym',", "'--output_groups=+dsyms',"]:
+              assert text.count(argument) == 1, argument
+              text = text.replace(argument, '')
+          open(path, 'w').write(text)
+          PY
+
+      - name: Make the signing files
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          set -o pipefail
+          python3 build-system/emotion/make_signing.py /tmp/signing
+          security cms -D -i /tmp/signing/profiles/Telegram.mobileprovision | grep -A1 ExpirationDate
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BAZEL_CACHE }}
+          key: iphone-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: iphone-
+
+      - name: Check signing with an empty app
+        run: |
+          set -o pipefail
+          python3 -u build-system/Make/Make.py --cacheDir="$BAZEL_CACHE" build \
+            --configurationPath=/tmp/signing/configuration.json --codesigningInformationPath=/tmp/signing \
+            --configuration=release_arm64 --buildNumber=${{ github.run_number }} \
+            --target=//Telegram:SigningCheck 2>&1 | tee out/signing.log
+          unzip -q -o bazel-bin/Telegram/SigningCheck.ipa -d /tmp/check
+          codesign -d --entitlements - /tmp/check/Payload/SigningCheck.app
+
+      - name: Build
+        run: |
+          set -o pipefail
+          (while sleep 120; do
+            echo "MONITOR $(date +%H:%M) disk free $(df -h / | awk 'NR==2{print $4}'), $(memory_pressure | grep 'free percentage'), $(sysctl -n vm.swapusage)"
+          done) &
+          (sleep $(( BUILD_LIMIT_MINUTES * 60 )); echo "Out of time, stopping"; pkill -INT -f bazel) &
+          trap 'for JOB in $(jobs -p); do pkill -P $JOB; kill $JOB; done 2>/dev/null || true' EXIT
+          python3 -u build-system/Make/Make.py --cacheDir="$BAZEL_CACHE" build \
+            --configurationPath=/tmp/signing/configuration.json --codesigningInformationPath=/tmp/signing \
+            --configuration=release_arm64 --buildNumber=${{ github.run_number }} \
+            --continueOnError 2>&1 | tee out/build.log
+
+      - name: Sizes
+        if: always()
+        run: |
+          df -h /
+          du -sh "$BAZEL_CACHE" || true
+
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: ${{ env.BAZEL_CACHE }}
+          key: iphone-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check the app
+        run: |
+          unzip -q bazel-bin/Telegram/Telegram.ipa -d /tmp/app
+          APP=/tmp/app/Payload/Telegram.app
+          ls -la "$(readlink -f bazel-bin/Telegram/Telegram.ipa)"
+          for KEY in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+            echo "$KEY: $(/usr/libexec/PlistBuddy -c "Print :$KEY" "$APP/Info.plist")"
+          done
+          echo "Architecture: $(lipo -archs "$APP/Telegram")"
+          echo "Extensions: $(ls "$APP/PlugIns" 2>/dev/null | tr '\n' ' ')"
+          codesign -d --entitlements - "$APP"
+
+      - name: Put it in a draft release
+        # Only the repository's owner sees a draft. Without our API credentials the app can't sign in.
+        env:
+          HAS_CREDENTIALS: ${{ secrets.TG_API_ID != '' && secrets.TG_API_HASH != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$HAS_CREDENTIALS" != true ]; then
+            echo "TG_API_ID and TG_API_HASH aren't set, so this build only filled the cache"
+            exit 0
+          fi
+          cp bazel-bin/Telegram/Telegram.ipa out/Emotion.ipa
+          gh release create "iphone-${{ github.run_number }}" out/Emotion.ipa --draft --target "$GITHUB_SHA" \
+            --title "iPhone build ${{ github.run_number }}" --notes "Install with SideStore."

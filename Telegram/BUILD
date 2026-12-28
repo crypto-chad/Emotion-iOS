@@ -2146,6 +2146,28 @@ ios_ui_test_suite(
     deps = [":iOSAppUITestSuite.library"],
 )
 
+# Emotion: an empty app signed like the real one. The iPhone build makes it first, so that a signing problem shows up
+# before hours of compiling.
+ios_application(
+    name = "SigningCheck",
+    bundle_id = telegram_bundle_id,
+    families = ["iphone", "ipad"],
+    minimum_os_version = minimum_os_version,
+    provisioning_profile = select({
+        ":disableProvisioningProfilesSetting": None,
+        "//conditions:default": "@build_configuration//provisioning:Telegram.mobileprovision",
+    }),
+    entitlements = ":TelegramEntitlements.entitlements",
+    infoplists = [
+        ":BuildNumberInfoPlist",
+        ":VersionInfoPlist",
+    ],
+    tags = ["manual"],
+    deps = [
+        "//submodules/Emotion:SigningCheckMain",
+    ],
+)
+
 # Temporary targets used to simplify build tests
 
 ios_application(

@@ -1,4 +1,5 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
 swift_library(
     name = "Emotion",
@@ -15,5 +16,15 @@ swift_library(
     ],
     visibility = [
         "//visibility:public",
+    ],
+)
+
+objc_library(
+    name = "SigningCheckMain",
+    srcs = [
+        "SigningCheck/main.m",
+    ],
+    visibility = [
+        "//Telegram:__pkg__",
     ],
 )
