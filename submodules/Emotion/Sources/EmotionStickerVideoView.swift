@@ -322,7 +322,7 @@ public final class EmotionStickerVideoView: UIView {
             return
         }
 
-        let item = AVPlayerItem(url: videoURL)
+        let item = EmotionStickerVideoView.makeSoundItem(url: videoURL)
         let player = AVPlayer(playerItem: item)
         player.actionAtItemEnd = .pause
         player.allowsExternalPlayback = false
@@ -346,6 +346,16 @@ public final class EmotionStickerVideoView: UIView {
             ended()
         }
         player.play()
+    }
+
+    private static func makeSoundItem(url: URL) -> AVPlayerItem {
+        #if DEBUG
+        // The build machines' simulators hang on any video with a sound track, so the tests there play without it.
+        if ProcessInfo.processInfo.arguments.contains("--emotion-no-sound-track"), let item = self.makeSilentItem(url: url) {
+            return item
+        }
+        #endif
+        return AVPlayerItem(url: url)
     }
 
     func stopSound() {

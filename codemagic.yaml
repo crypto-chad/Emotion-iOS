@@ -163,8 +163,10 @@ workflows:
             if curl -sf -o /dev/null "http://127.0.0.1:8123/s/${TEST_STICKERS%%,*}.mp4"; then break; fi
             sleep 0.5
           done
+          # Any video with a sound track hangs in the simulator on these machines, even outside our app and
+          # with a virtual sound device, so the test plays its videos without it.
           xcrun simctl launch --stderr="$PWD/out/app-stderr.txt" "$DEVICE" "$BUNDLE_ID" \
-            --ui-test --emotion-backend http://127.0.0.1:8123 --emotion-sticker-test "$TEST_STICKERS"
+            --ui-test --emotion-no-sound-track --emotion-backend http://127.0.0.1:8123 --emotion-sticker-test "$TEST_STICKERS"
           for _ in $(seq 240); do
             sleep 1
             if [ ! -f out/arrival.png ] && grep -q "take screenshot arrival" out/app-stderr.txt; then

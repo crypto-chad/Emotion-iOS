@@ -13,7 +13,8 @@ import AccountContext
 /// `build-system/emotion/sticker_server.py`; it answers for the slow hash later than a sticker waits.
 ///
 /// Taps are made by calling what the tap gesture calls, so the gesture itself isn't covered. "Sound plays" means
-/// that the player with the sound moved through the video; nothing listens to the result.
+/// that the player with the sound moved through the video; nothing listens to the result. On the build machines
+/// `--emotion-no-sound-track` leaves the sound track out as well, so only an iPhone shows that a sticker is heard.
 public final class EmotionStickerTest {
     private static let test = "stickers"
     /// The first chat message that isn't a sticker: an ordinary video.
@@ -42,7 +43,7 @@ public final class EmotionStickerTest {
             return
         }
         self.isStarted = true
-        self.log(.start, "opening the offline account")
+        self.log(.start, "opening the offline account" + (ProcessInfo.processInfo.arguments.contains("--emotion-no-sound-track") ? ", videos play WITHOUT their sound track" : ""))
         EmotionStickerSound.shared.onEvent = { [weak self] event in
             self?.events.append(event)
         }
