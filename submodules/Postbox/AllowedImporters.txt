@@ -23,6 +23,7 @@ submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift
 submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
 submodules/ChatPresentationInterfaceState/Sources/ChatPresentationInterfaceState.swift
 submodules/DirectMediaImageCache/Sources/DirectMediaImageCache.swift
+submodules/Emotion/Sources/EmotionOfflineChat.swift
 submodules/FeaturedStickersScreen/Sources/FeaturedStickersScreen.swift
 submodules/FetchManagerImpl/Sources/FetchManagerImpl.swift
 submodules/GalleryUI/Sources/GalleryController.swift

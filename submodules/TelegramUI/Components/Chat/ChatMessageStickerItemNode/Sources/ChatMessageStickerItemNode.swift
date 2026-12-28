@@ -8,6 +8,8 @@ import TelegramPresentationData
 import TextFormat
 import AccountContext
 import StickerResources
+import PhotoResources
+import Emotion
 import ContextUI
 import Markdown
 import ShimmerEffect
@@ -84,6 +86,10 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
 
     public var telegramFile: TelegramMediaFile?
     private let fetchDisposable = MetaDisposable()
+
+    /// Set when the message is a sound sticker: its video then plays over `imageNode`, which holds the still picture.
+    private var emotionSticker: EmotionSticker?
+    private var emotionVideoView: EmotionStickerVideoView?
     
     private var suggestedPostInfoNode: ChatMessageSuggestedPostInfoNode?
     /// Without bubbles: the author's name and time over the first sticker of a run.
@@ -127,7 +133,42 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             if wasVisible != isVisible {
                 self.visibilityStatus = isVisible
             }
+            self.updateEmotionVideoVisibility()
         }
+    }
+
+    private func updateEmotionVideoVisibility() {
+        if case let .visible(fraction, _) = self.visibility {
+            self.emotionVideoView?.visibleFraction = fraction
+        } else {
+            self.emotionVideoView?.visibleFraction = 0.0
+        }
+    }
+
+    private func removeEmotionVideo() {
+        if let emotionVideoView = self.emotionVideoView {
+            self.emotionVideoView = nil
+            emotionVideoView.visibleFraction = 0.0
+            emotionVideoView.removeFromSuperview()
+        }
+    }
+
+    private func updateEmotionVideo(item: ChatMessageItem, sticker: EmotionSticker?, frame: CGRect) {
+        guard let sticker else {
+            self.removeEmotionVideo()
+            return
+        }
+        let videoView: EmotionStickerVideoView
+        if let current = self.emotionVideoView, current.shows(sticker: sticker, message: item.message, context: item.context) {
+            videoView = current
+        } else {
+            self.removeEmotionVideo()
+            videoView = EmotionStickerVideoView(context: item.context, sticker: sticker, message: item.message)
+            self.emotionVideoView = videoView
+            self.imageNode.view.addSubview(videoView)
+        }
+        videoView.frame = frame
+        self.updateEmotionVideoVisibility()
     }
     
     private var visibilityStatus: Bool? {
@@ -348,9 +389,16 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             self.view.disablesInteractiveTransitionGestureRecognizer = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
         }
         
+        self.emotionSticker = EmotionSticker(message: item.message)
+
         for media in item.message.media {
             if let telegramFile = media as? TelegramMediaFile {
-                if self.telegramFile != telegramFile {
+                if self.emotionSticker != nil {
+                    if self.telegramFile != telegramFile {
+                        self.telegramFile = telegramFile
+                        self.imageNode.setSignal(chatMessageVideoThumbnail(account: item.context.account, userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), synchronousLoads: synchronousLoad), attemptSynchronously: synchronousLoad)
+                    }
+                } else if self.telegramFile != telegramFile {
                     let signal = chatMessageSticker(account: item.context.account, userLocation: .peer(item.message.id.peerId), file: telegramFile, small: false, onlyFullSize: self.telegramFile != nil, synchronousLoad: synchronousLoad)
                     self.telegramFile = telegramFile
                     self.imageNode.setSignal(signal, attemptSynchronously: synchronousLoad)
@@ -442,6 +490,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
     override public func asyncLayout() -> (_ item: ChatMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: ChatMessageMerge, _ mergedBottom: ChatMessageMerge, _ dateHeaderAtBottom: ChatMessageHeaderSpec) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation, ListViewItemApply, Bool) -> Void) {
         let displaySize = CGSize(width: 184.0, height: 184.0)
         let telegramFile = self.telegramFile
+        let emotionSticker = self.emotionSticker
         let layoutConstants = self.layoutConstants
         let imageLayout = self.imageNode.asyncLayout()
         let makeDateAndStatusLayout = self.dateAndStatusNode.asyncLayout()
@@ -477,7 +526,10 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             
             var textLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             var isEmoji = false
-            if item.presentationData.largeEmoji && messageIsEligibleForLargeEmoji(EngineMessage(item.message)) {
+            if emotionSticker != nil {
+                // A sound sticker is a square the size of an ordinary sticker, showing the middle of the video.
+                imageSize = displaySize
+            } else if item.presentationData.largeEmoji && messageIsEligibleForLargeEmoji(EngineMessage(item.message)) {
                 let attributedText = NSAttributedString(string: item.message.text, font: item.presentationData.messageEmojiFont, textColor: .black)
                 textLayoutAndApply = textLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width, height: 90.0), alignment: .natural))
                 
@@ -636,7 +688,15 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             let innerImageSize = CGSize(width: imageSize.width + innerImageInset * 2.0, height: imageSize.height + innerImageInset * 2.0)
             var imageFrame = CGRect(origin: CGPoint(x: 0.0 + (incoming ? (params.leftInset + layoutConstants.bubble.edgeInset + avatarInset + layoutConstants.bubble.contentInsets.left) : (params.width - params.rightInset - innerImageSize.width - layoutConstants.bubble.edgeInset - layoutConstants.bubble.contentInsets.left - deliveryFailedInset)), y: -innerImageInset), size: innerImageSize)
             
-            let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: imageSize, boundingSize: imageSize, intrinsicInsets: UIEdgeInsets(top: innerImageInset, left: innerImageInset, bottom: innerImageInset, right: innerImageInset))
+            let imageInsets = UIEdgeInsets(top: innerImageInset, left: innerImageInset, bottom: innerImageInset, right: innerImageInset)
+            let arguments: TransformImageArguments
+            if emotionSticker != nil {
+                // The video thumbnail's drawing takes the insets off the size it's given.
+                let filledSize = (telegramFile?.dimensions?.cgSize ?? imageSize).aspectFilled(imageSize)
+                arguments = TransformImageArguments(corners: ImageCorners(radius: EmotionStickerVideoView.cornerRadius), imageSize: CGSize(width: filledSize.width + innerImageInset * 2.0, height: filledSize.height + innerImageInset * 2.0), boundingSize: imageSize, intrinsicInsets: imageInsets)
+            } else {
+                arguments = TransformImageArguments(corners: ImageCorners(), imageSize: imageSize, boundingSize: imageSize, intrinsicInsets: imageInsets)
+            }
             
             let imageApply = imageLayout(arguments)
             
@@ -1108,6 +1168,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     strongSelf.updateAttachedDateHeader(hasDate: dateHeaderAtBottom.hasDate, hasPeer: dateHeaderAtBottom.hasTopic)
                     
                     transition.updateFrame(node: strongSelf.imageNode, frame: updatedImageFrame)
+                    strongSelf.updateEmotionVideo(item: item, sticker: emotionSticker, frame: CGRect(origin: CGPoint(x: innerImageInset, y: innerImageInset), size: imageSize))
                     
                     if let bubblelessHeader {
                         let headerNode = bubblelessHeader.apply()
@@ -1177,7 +1238,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     imageApply()
                     strongSelf.enableSynchronousImageApply = false
                     
-                    if let immediateThumbnailData = telegramFile?.immediateThumbnailData {
+                    if emotionSticker == nil, let immediateThumbnailData = telegramFile?.immediateThumbnailData {
                         if strongSelf.backgroundNode == nil {
                             if let backgroundNode = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                 strongSelf.backgroundNode = backgroundNode
@@ -1720,6 +1781,12 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     }
                 }
             
+                if let emotionVideoView = self.emotionVideoView, self.imageNode.frame.contains(location) {
+                    return .optionalAction({
+                        EmotionStickerSound.shared.toggle(emotionVideoView)
+                    })
+                }
+
                 if let item = self.item, self.imageNode.frame.contains(location) {
                     return .optionalAction({
                         let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))

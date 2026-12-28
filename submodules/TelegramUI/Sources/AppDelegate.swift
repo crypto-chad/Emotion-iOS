@@ -261,7 +261,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private let authContext = Promise<UnauthorizedApplicationContext?>()
     private let authContextDisposable = MetaDisposable()
     #if DEBUG
-    private lazy var emotionTestSignIn: EmotionTestSignIn? = EmotionTestSignIn(arguments: ProcessInfo.processInfo.arguments)
+    private lazy var emotionStickerTest: EmotionStickerTest? = EmotionStickerTest(arguments: ProcessInfo.processInfo.arguments)
     #endif
     
     private let logoutDisposable = MetaDisposable()
@@ -1618,7 +1618,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
                     #if DEBUG
-                    self.emotionTestSignIn?.start(account: context.account, sharedContext: context.sharedContext, apiId: buildConfig.apiId, apiHash: buildConfig.apiHash)
+                    self.emotionStickerTest?.start(account: context.account, sharedContext: context.sharedContext)
                     #endif
                 }))
             } else {

@@ -35,6 +35,7 @@ submodules/DebugSettingsUI/Sources/DebugController.swift
 submodules/DirectMediaImageCache/Sources/DirectMediaImageCache.swift
 submodules/DrawingUI/Sources/DrawingLocationEntityView.swift
 submodules/DrawingUI/Sources/DrawingStickerEntityView.swift
+submodules/Emotion/Sources/EmotionOfflineChat.swift
 submodules/FeaturedStickersScreen/Sources/FeaturedStickersScreen.swift
 submodules/FeaturedStickersScreen/Sources/MediaInputPaneTrendingItem.swift
 submodules/FeaturedStickersScreen/Sources/StickerPaneSearchGlobaltem.swift

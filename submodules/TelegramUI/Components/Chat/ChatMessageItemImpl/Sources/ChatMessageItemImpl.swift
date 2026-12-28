@@ -8,6 +8,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext
 import Emoji
+import Emotion
 import PersistentStringHash
 import ChatControllerInteraction
 import ChatHistoryEntry
@@ -114,7 +115,9 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
         self.content = content
         self.disableDate = disableDate || !controllerInteraction.chatIsRotated
         self.additionalContent = additionalContent
-        
+
+        EmotionStickerSound.shared.noteInHistory(message: content.firstMessage, context: context)
+
         var isMessageOptions = false
         if case .messageOptions = associatedData.subject {
             isMessageOptions = true
@@ -317,7 +320,13 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
     public func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
         var viewClassName: AnyClass = ChatMessageBubbleItemNode.self
         
-        loop: for media in self.message.media {
+        var isEmotionSticker = false
+        if case .message = self.content, EmotionSticker(message: self.message) != nil {
+            isEmotionSticker = true
+            viewClassName = ChatMessageStickerItemNode.self
+        }
+
+        loop: for media in isEmotionSticker ? [] : self.message.media {
             if let telegramFile = media as? TelegramMediaFile {
                 if telegramFile.isVideoSticker {
                     viewClassName = ChatMessageAnimatedStickerItemNode.self

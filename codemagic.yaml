@@ -1,5 +1,5 @@
-# Emotion: builds the app for the iPhone simulator, starts it there, signs in to two accounts on
-# Telegram's test servers and saves the test results (out/test.txt) and a screenshot.
+# Emotion: builds the app for the iPhone simulator, starts it there, receives sound stickers in a chat
+# that needs no Telegram account, and saves the test results (out/test.txt) and screenshots.
 #
 # Started by hand or through the API, never by a push: the free plan has 250 minutes a month.
 # Codemagic only saves the cache of a run that succeeds, so a failed or unfinished build doesn't
@@ -21,10 +21,8 @@ workflows:
         BUILD_LIMIT_MINUTES: "100"
         BAZEL_CACHE: /Users/builder/telegram-bazel-cache
         CACHE_ARCHIVE_DIR: /Users/builder/emotion-cache
-        # Public numbers on Telegram's test servers (99966, data center, 4 digits). Two are used,
-        # the rest are spares: anyone can sign in to these and set a password.
-        TEST_NUMBERS: "9996624817,9996624818,9996624819,9996624820,9996624821,9996624822"
-        TEST_ACCOUNTS: "2"
+        # The three files in build-system/emotion/stickers. The local server is slow with the last.
+        TEST_STICKERS: "5802cb0544485000a648f1ca163f34033c32a3bfe5197c21db9514726c8dcac7,7297a43212dd7760186003ca9cf18f4be98ef14c10fdc527f3ea11104c52036b,3f128fc4569467e80c4a6d78c4400886e3b8e961192132d560a9257ed02b23c8"
     cache:
       cache_paths:
         - /Users/builder/emotion-cache
@@ -158,13 +156,22 @@ workflows:
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" "$APP"
           touch out/app-stderr.txt
-          xcrun simctl launch --stderr="$PWD/out/app-stderr.txt" "$DEVICE" "$BUNDLE_ID" \
-            --ui-test --emotion-sign-in "$TEST_NUMBERS" --emotion-accounts "$TEST_ACCOUNTS"
-          for _ in $(seq 60); do
-            sleep 5
-            if grep -qE "^EMOTION_TEST test=signin status=(DONE|FAIL)" out/app-stderr.txt; then break; fi
+          python3 build-system/emotion/sticker_server.py 8123 build-system/emotion/stickers "${TEST_STICKERS##*,}" 2> out/server.txt &
+          SERVER=$!
+          trap 'kill $SERVER' EXIT
+          for _ in $(seq 20); do
+            if curl -sf -o /dev/null "http://127.0.0.1:8123/s/${TEST_STICKERS%%,*}.mp4"; then break; fi
+            sleep 0.5
           done
-          sleep 5
+          xcrun simctl launch --stderr="$PWD/out/app-stderr.txt" "$DEVICE" "$BUNDLE_ID" \
+            --ui-test --emotion-backend http://127.0.0.1:8123 --emotion-sticker-test "$TEST_STICKERS"
+          for _ in $(seq 240); do
+            sleep 1
+            if [ ! -f out/arrival.png ] && grep -q "take screenshot arrival" out/app-stderr.txt; then
+              xcrun simctl io "$DEVICE" screenshot out/arrival.png
+            fi
+            if grep -qE "^EMOTION_TEST test=stickers-run status=(DONE|FAIL)" out/app-stderr.txt; then break; fi
+          done
           grep "^EMOTION_TEST" out/app-stderr.txt > out/test.txt || echo "No test results" > out/test.txt
           cat out/test.txt
           xcrun simctl io "$DEVICE" screenshot out/launch.png

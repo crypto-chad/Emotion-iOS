@@ -20,6 +20,7 @@ swift_library(
         "//submodules/TelegramUIPreferences",
         "//submodules/AccountContext",
         "//submodules/Emoji",
+        "//submodules/Emotion",
         "//submodules/PersistentStringHash",
         "//submodules/TelegramUI/Components/ChatControllerInteraction",
         "//submodules/TelegramUI/Components/Chat/ChatHistoryEntry",

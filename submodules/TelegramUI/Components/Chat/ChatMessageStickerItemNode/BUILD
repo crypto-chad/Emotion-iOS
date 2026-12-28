@@ -19,6 +19,8 @@ swift_library(
         "//submodules/TextFormat",
         "//submodules/AccountContext",
         "//submodules/StickerResources",
+        "//submodules/PhotoResources",
+        "//submodules/Emotion",
         "//submodules/ContextUI",
         "//submodules/Markdown",
         "//submodules/ShimmerEffect",
