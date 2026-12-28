@@ -396,7 +396,23 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                 if self.emotionSticker != nil {
                     if self.telegramFile != telegramFile {
                         self.telegramFile = telegramFile
-                        self.imageNode.setSignal(chatMessageVideoThumbnail(account: item.context.account, userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), synchronousLoads: synchronousLoad), attemptSynchronously: synchronousLoad)
+                        let thumbnail = chatMessageVideoThumbnail(account: item.context.account, userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), synchronousLoads: synchronousLoad)
+                        |> map { draw -> (TransformImageArguments) -> DrawingContext? in
+                            return { arguments in
+                                let context = draw(arguments)
+                                // A picture that isn't square is drawn over the margins around the sticker too.
+                                let size = arguments.drawingSize
+                                let square = arguments.drawingRect
+                                context?.withFlippedContext { c in
+                                    c.clear(CGRect(x: 0.0, y: 0.0, width: size.width, height: square.minY))
+                                    c.clear(CGRect(x: 0.0, y: square.maxY, width: size.width, height: size.height - square.maxY))
+                                    c.clear(CGRect(x: 0.0, y: 0.0, width: square.minX, height: size.height))
+                                    c.clear(CGRect(x: square.maxX, y: 0.0, width: size.width - square.maxX, height: size.height))
+                                }
+                                return context
+                            }
+                        }
+                        self.imageNode.setSignal(thumbnail, attemptSynchronously: synchronousLoad)
                     }
                 } else if self.telegramFile != telegramFile {
                     let signal = chatMessageSticker(account: item.context.account, userLocation: .peer(item.message.id.peerId), file: telegramFile, small: false, onlyFullSize: self.telegramFile != nil, synchronousLoad: synchronousLoad)
