@@ -11,6 +11,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import TextFormat
 import AccountContext
+import Emotion
 import TelegramNotices
 import TelegramUniversalVideoContent
 import ChatInterfaceState
@@ -326,6 +327,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var overlayContextPanelNode: ChatInputContextPanelNode?
     
     private(set) var inputNode: ChatInputNode?
+    /// The sound stickers, inside the current sticker keyboard.
+    private weak var emotionKeyboardView: EmotionKeyboardView?
     private var disappearingNode: ChatInputNode?
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
@@ -2411,6 +2414,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let inputNodeSideInsets = expandableBottomPanelSideInsets(layout: layout, height: inputHeight, expandedHeight: maximumInputNodeHeight, isExpanding: self.inputPanelContainerNode.expansionFraction > 0.0, column: sideColumnExtent)
             let heightAndOverflow = inputNode.updateLayout(width: layout.size.width, leftInset: inputNodeSideInsets.left, rightInset: inputNodeSideInsets.right, bottomInset: cleanInsets.bottom, standardInputHeight: inputHeight, inputHeight: layout.inputHeight ?? 0.0, maximumHeight: maximumInputNodeHeight, inputPanelHeight: inputPanelNodeBaseHeight, transition: immediatelyLayoutInputNodeAndAnimateAppearance ? .immediate : transition, interfaceState: self.chatPresentationInterfaceState, layoutMetrics: layout.metrics, deviceMetrics: layout.deviceMetrics, isVisible: self.isInFocus, isExpanded: self.inputPanelContainerNode.stableIsExpanded)
             
+            if let emotionKeyboardView = self.emotionKeyboardView, emotionKeyboardView.superview === inputNode.view {
+                inputNode.view.bringSubviewToFront(emotionKeyboardView)
+                emotionKeyboardView.isHidden = inputNode.hideInput
+                emotionKeyboardView.update(
+                    size: CGSize(width: layout.size.width, height: heightAndOverflow.0),
+                    insets: UIEdgeInsets(top: 0.0, left: inputNodeSideInsets.left, bottom: cleanInsets.bottom, right: inputNodeSideInsets.right),
+                    isDark: self.chatPresentationInterfaceState.theme.overallDarkAppearance,
+                    backgroundColor: self.chatPresentationInterfaceState.theme.chat.inputMediaPanel.backgroundColor.withAlphaComponent(1.0),
+                    accentColor: self.chatPresentationInterfaceState.theme.list.itemAccentColor
+                )
+            }
+
             let boundedHeight = inputNode.followsDefaultHeight ? min(heightAndOverflow.0, layout.standardInputHeight) : heightAndOverflow.0
             
             inputNodeHeightAndOverflow = (
@@ -3157,7 +3172,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         var isInputExpansionEnabled = false
         if case .media = self.chatPresentationInterfaceState.inputMode, inputNodeForState != nil {
-            isInputExpansionEnabled = true
+            // Expanding is made for Telegram's own lists: on ours the same drag has to scroll.
+            isInputExpansionEnabled = self.emotionKeyboardView?.isOpen != true
         }
         
         let previousInputPanelBackgroundFrame = self.inputPanelBackgroundNode.frame
@@ -4586,8 +4602,25 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             stateContext: self.inputMediaNodeStateContext,
             displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil
         )
+        let startsWithEmoji = self.openStickersBeginWithEmoji || !self.chatPresentationInterfaceState.interfaceState.effectiveInputState.isEmpty
         self.openStickersBeginWithEmoji = false
-        
+
+        if self.controller?.canShowEmotionStickers == true {
+            let emotionKeyboardView = EmotionKeyboardView(context: self.context, canStartOpen: !startsWithEmoji, send: { [weak self] sticker, sourceView in
+                self?.controller?.sendEmotionSticker(sticker, sourceView: sourceView)
+            }, openChanged: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.collapseInput()
+                self.requestLayout(.animated(duration: 0.25, curve: .easeInOut))
+            })
+            // The swipe back would get in the way of the row of packs.
+            emotionKeyboardView.disablesInteractiveTransitionGestureRecognizer = true
+            inputNode.view.addSubview(emotionKeyboardView)
+            self.emotionKeyboardView = emotionKeyboardView
+        }
+
         return inputNode
     }
     

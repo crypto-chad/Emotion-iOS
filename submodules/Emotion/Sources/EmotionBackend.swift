@@ -49,28 +49,58 @@ final class EmotionBackend {
         self.session = URLSession(configuration: configuration)
     }
 
-    /// Asks for `path` as this account and calls `completion` once, on the main thread.
-    func get<T: Decodable>(_ path: String, context: AccountContext, completion: @escaping (Result<T, Failure>) -> Void) {
-        self.get(path, context: context, canSignInAgain: true, completion: completion)
+    // These ask as the given account and call `completion` once, on the main thread.
+
+    func get<T: Decodable>(_ path: String, query: [String: String] = [:], context: AccountContext, completion: @escaping (Result<T, Failure>) -> Void) {
+        self.send("GET", path, query: query, context: context, completion: { completion(EmotionBackend.decode($0)) })
     }
 
-    private func get<T: Decodable>(_ path: String, context: AccountContext, canSignInAgain: Bool, completion: @escaping (Result<T, Failure>) -> Void) {
+    func post<T: Decodable>(_ path: String, context: AccountContext, completion: @escaping (Result<T, Failure>) -> Void) {
+        self.send("POST", path, context: context, completion: { completion(EmotionBackend.decode($0)) })
+    }
+
+    func delete(_ path: String, context: AccountContext, completion: @escaping (Result<Void, Failure>) -> Void) {
+        self.send("DELETE", path, context: context, completion: { completion($0.map { _ in }) })
+    }
+
+    private static func decode<T: Decodable>(_ result: Result<Data, Failure>) -> Result<T, Failure> {
+        return result.flatMap { data in
+            do {
+                return .success(try JSONDecoder().decode(T.self, from: data))
+            } catch {
+                Logger.shared.log("EmotionBackend", "Unreadable answer: \(error)")
+                return .failure(.unreadable)
+            }
+        }
+    }
+
+    private static func requestURL(path: String, query: [String: String]) -> URL {
+        let url = EmotionBackend.url.appendingPathComponent(path)
+        guard !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // Left alone by URLComponents, but servers read it as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url ?? url
+    }
+
+    private func send(_ method: String, _ path: String, query: [String: String] = [:], context: AccountContext, canSignInAgain: Bool = true, completion: @escaping (Result<Data, Failure>) -> Void) {
         self.withInitData(context: context) { initData in
             guard let initData else {
                 completion(.failure(.noSignIn))
                 return
             }
-            var request = URLRequest(url: EmotionBackend.url.appendingPathComponent(path))
+            var request = URLRequest(url: EmotionBackend.requestURL(path: path, query: query))
+            request.httpMethod = method
             request.setValue("tma " + initData, forHTTPHeaderField: "Authorization")
             self.session.dataTask(with: request) { data, response, _ in
-                let result: Result<T, Failure>
-                if let data, let response = response as? HTTPURLResponse {
-                    if response.statusCode != 200 {
-                        result = .failure(.refused(status: response.statusCode))
-                    } else if let value = try? JSONDecoder().decode(T.self, from: data) {
-                        result = .success(value)
+                let result: Result<Data, Failure>
+                if let response = response as? HTTPURLResponse {
+                    if (200 ..< 300).contains(response.statusCode) {
+                        result = .success(data ?? Data())
                     } else {
-                        result = .failure(.unreadable)
+                        result = .failure(.refused(status: response.statusCode))
                     }
                 } else {
                     result = .failure(.noConnection)
@@ -79,11 +109,11 @@ final class EmotionBackend {
                     // The data can be older than it seems, for example if the phone's clock was changed.
                     if case .failure(.refused(status: 401)) = result, canSignInAgain {
                         self.initData.removeValue(forKey: context.account.id.int64)
-                        self.get(path, context: context, canSignInAgain: false, completion: completion)
+                        self.send(method, path, query: query, context: context, canSignInAgain: false, completion: completion)
                         return
                     }
                     if case let .failure(failure) = result {
-                        Logger.shared.log("EmotionBackend", "\(path): \(failure)")
+                        Logger.shared.log("EmotionBackend", "\(method) \(path): \(failure)")
                     }
                     completion(result)
                 }

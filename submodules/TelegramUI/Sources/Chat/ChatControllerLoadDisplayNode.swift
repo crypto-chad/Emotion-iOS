@@ -5021,7 +5021,6 @@ extension ChatControllerImpl {
             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
         })
         
-        self.setupEmotionStickers()
         self.displayNodeDidLoad()
     }
     

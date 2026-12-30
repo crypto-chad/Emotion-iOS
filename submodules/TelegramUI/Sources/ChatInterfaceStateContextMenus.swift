@@ -41,6 +41,7 @@ import AdsInfoScreen
 import AdsReportScreen
 import WalletContext
 import WalletSendScreen
+import Emotion
  
 private struct MessageContextMenuData {
     let starStatus: Bool?
@@ -1980,6 +1981,15 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
         
+        if messages.count == 1, let hash = EmotionSticker(message: message)?.hash {
+            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.StickerPack_ViewPack, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Sticker"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                EmotionPackScreens.showPack(ofSticker: hash, context: context, isDark: chatPresentationInterfaceState.theme.overallDarkAppearance)
+                f(.dismissWithoutContent)
+            })))
+        }
+
         if data.messageActions.options.contains(.viewStickerPack) {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.StickerPack_ViewPack, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Sticker"), color: theme.actionSheet.primaryTextColor)

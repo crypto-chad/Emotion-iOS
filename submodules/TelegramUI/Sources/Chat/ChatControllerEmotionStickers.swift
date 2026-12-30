@@ -4,42 +4,27 @@ import AsyncDisplayKit
 import Display
 import TelegramCore
 import AccountContext
-import TelegramPresentationData
 import ChatPresentationInterfaceState
 import ChatInterfaceState
-import ChatTextInputPanelNode
 import Emotion
 
+/// Sending from `EmotionKeyboardView`, the sound stickers in the sticker keyboard.
 extension ChatControllerImpl {
-    /// Holding the sticker button next to the text field opens the sound stickers.
-    func setupEmotionStickers() {
-        let view: UIView = self.chatDisplayNode.view
-        view.addGestureRecognizer(EmotionStickersRecognizer(accepts: { [weak self, weak view] touch in
-            guard let self, let view, let peerId = self.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat else {
-                return false
-            }
-            guard let (panel, button) = self.emotionStickersButton() else {
-                return false
-            }
-            return view.convert(button, from: panel).contains(touch.location(in: view))
-        }, began: { [weak self] in
-            self?.openEmotionStickers()
-        }))
-    }
-
-    /// The sticker button's place in the input panel. The button shows a smile instead of a sticker while there is text.
-    private func emotionStickersButton() -> (panel: UIView, frame: CGRect)? {
-        guard let panel = self.chatDisplayNode.inputPanelNode as? ChatTextInputPanelNode, let frame = panel.frameForStickersButton() ?? panel.frameForEmojiButton() else {
-            return nil
+    /// Secret chats can't use Telegram's stored copies, and the poll editor's keyboard is only for emoji.
+    var canShowEmotionStickers: Bool {
+        guard let peerId = self.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat else {
+            return false
         }
-        return (panel.view, frame)
+        if case .customChatContents = self.presentationInterfaceState.subject {
+            return false
+        }
+        return self.presentationInterfaceState.focusedPollAddOptionMessageId == nil
     }
 
-    private func openEmotionStickers() {
+    /// `sourceView` is where the user tapped.
+    func sendEmotionSticker(_ sticker: EmotionOutgoingSticker, sourceView: UIView) {
         if self.presentationInterfaceState.slowmodeState != nil, self.presentationInterfaceState.subject != .scheduledMessages {
-            if let (panel, button) = self.emotionStickersButton() {
-                self.interfaceInteraction?.displaySlowmodeTooltip(panel, button)
-            }
+            self.interfaceInteraction?.displaySlowmodeTooltip(sourceView, sourceView.bounds)
             return
         }
         // To the server a sound sticker is a video. In the app it's a sticker, so both must be allowed.
@@ -55,14 +40,6 @@ extension ChatControllerImpl {
             }
         }
 
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        self.chatDisplayNode.dismissInput()
-        EmotionStickerPicker.present(context: self.context, isDark: self.presentationData.theme.overallDarkAppearance, send: { [weak self] sticker in
-            self?.sendEmotionSticker(sticker)
-        })
-    }
-
-    private func sendEmotionSticker(_ sticker: EmotionOutgoingSticker) {
         self.presentPaidMessageAlertIfNeeded(completion: { [weak self] postpone in
             guard let self, let peerId = self.chatLocation.peerId else {
                 return
@@ -90,34 +67,5 @@ extension ChatControllerImpl {
             )
             self.sendMessages(self.transformEnqueueMessages([message], postpone: postpone))
         })
-    }
-}
-
-private final class EmotionStickersRecognizer: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
-    private let accepts: (UITouch) -> Bool
-    private let began: () -> Void
-
-    init(accepts: @escaping (UITouch) -> Bool, began: @escaping () -> Void) {
-        self.accepts = accepts
-        self.began = began
-
-        super.init(target: nil, action: nil)
-
-        self.delegate = self
-        self.addTarget(self, action: #selector(self.stateChanged))
-    }
-
-    @objc private func stateChanged() {
-        if self.state == .began {
-            self.began()
-        }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        return self.accepts(touch)
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        return true
     }
 }
