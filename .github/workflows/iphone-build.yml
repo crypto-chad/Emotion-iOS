@@ -28,21 +28,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Get submodules
+      - name: Start getting submodules
+        # Goes on in the background during the next steps. "Wait for submodules" checks the result.
         run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive --depth 1 --jobs 8
+          mkdir -p out
+          nohup bash -c '
+            git submodule sync --recursive && git submodule update --init --recursive --depth 1 --jobs 8
+            echo $? > out/submodules.part
+            mv out/submodules.part out/submodules.status
+          ' > out/submodules.log 2>&1 < /dev/null &
 
       - name: Prepare the machine
         run: |
           mkdir -p out "$BAZEL_CACHE"
           sudo xcode-select -s /Applications/Xcode_27.1.app
           xcodebuild -version
-          # Building needs more room than this machine has free: the other Xcodes go.
+          # Building needs more room than this machine has free: the other Xcodes go. Deleting them takes two minutes,
+          # so they are only moved aside here, where Bazel's search for Xcodes can't take them for apps.
           KEEP="$(cd "$(xcode-select -p)/../.." && pwd -P)"
           for APP in /Applications/Xcode*.app; do
-            if [ ! -L "$APP" ] && [ "$APP" != "$KEEP" ]; then echo "Removing $APP"; sudo rm -rf "$APP"; fi
+            if [ ! -L "$APP" ] && [ "$APP" != "$KEEP" ]; then
+              echo "Removing $APP"
+              sudo mkdir -p /Applications/unused
+              sudo rm -f "$APP/Contents/Info.plist"
+              sudo mv "$APP" "/Applications/unused/$(basename "$APP" .app)" || sudo rm -rf "$APP"
+            fi
           done
+          nohup sudo rm -rf /Applications/unused > out/removal.log 2>&1 < /dev/null &
           sudo xcode-select -s "$KEEP"
           df -h /
           # A separate download that some machines lack. Checked the way Bazel calls it, with an empty environment.
@@ -80,12 +92,24 @@ jobs:
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
 
       - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: ${{ env.BAZEL_CACHE }}
           key: iphone-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: iphone-
 
+      - name: Wait for submodules
+        run: |
+          for _ in $(seq 600); do
+            if [ -f out/submodules.status ]; then break; fi
+            sleep 1
+          done
+          tail -n 40 out/submodules.log
+          [ "$(cat out/submodules.status)" = 0 ]
+
       - name: Check signing with an empty app
+        # Finds signing problems before a build of several hours. With a cache the build itself finds them soon enough.
+        if: steps.cache.outputs.cache-matched-key == ''
         run: |
           set -o pipefail
           python3 -u build-system/Make/Make.py --cacheDir="$BAZEL_CACHE" build \
@@ -113,12 +137,8 @@ jobs:
         run: |
           df -h /
           du -sh "$BAZEL_CACHE" || true
-
-      - uses: actions/cache/save@v6
-        if: always()
-        with:
-          path: ${{ env.BAZEL_CACHE }}
-          key: iphone-${{ github.run_id }}-${{ github.run_attempt }}
+          cat out/removal.log || true
+          if [ -e /Applications/unused ]; then echo "The other Xcodes aren't fully removed"; fi
 
       - name: Check the app
         run: |
@@ -147,3 +167,10 @@ jobs:
           python3 build-system/emotion/make_source.py out/Emotion.ipa "$TAG" out/source.json
           gh release create "$TAG" out/Emotion.ipa out/source.json --latest --target "$GITHUB_SHA" \
             --title "iPhone build ${{ github.run_number }}" --notes "Install with SideStore."
+
+      # Last, so that the app is out before this.
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: ${{ env.BAZEL_CACHE }}
+          key: iphone-${{ github.run_id }}-${{ github.run_attempt }}
