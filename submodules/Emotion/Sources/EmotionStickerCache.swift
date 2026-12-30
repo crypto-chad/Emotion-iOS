@@ -17,6 +17,8 @@ public final class EmotionStickerCache {
     private final class Download {
         var waitIsOver = false
         var listeners: [(URL?) -> Void] = []
+        /// These wait for the end of the download, however long it takes.
+        var finishListeners: [(URL?) -> Void] = []
     }
 
     private enum Outcome {
@@ -25,7 +27,6 @@ public final class EmotionStickerCache {
         case failed
     }
 
-    private let backendURL: URL
     private let directory: URL
     private let session: URLSession
     private var downloads: [String: Download] = [:]
@@ -33,24 +34,12 @@ public final class EmotionStickerCache {
     private var lastNetworkFailure: Double = -.infinity
 
     private init() {
-        self.backendURL = EmotionStickerCache.findBackendURL()
         self.directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("emotion_stickers", isDirectory: true)
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10.0
         configuration.httpMaximumConnectionsPerHost = 3
         self.session = URLSession(configuration: configuration)
-    }
-
-    private static func findBackendURL() -> URL {
-        #if DEBUG
-        // The simulator tests run their own small server.
-        let arguments = ProcessInfo.processInfo.arguments
-        if let index = arguments.firstIndex(of: "--emotion-backend"), index + 1 < arguments.count, let url = URL(string: arguments[index + 1]) {
-            return url
-        }
-        #endif
-        return URL(string: "https://emotion-backend.deniskaarediskaa.workers.dev")!
     }
 
     public func cachedFile(hash: String) -> URL? {
@@ -90,10 +79,34 @@ public final class EmotionStickerCache {
                 self.settle(download, file: nil)
             }
         }
+        self.start(download, hash: hash)
+    }
 
+    /// Like `fetch`, but for a sticker that has nothing to fall back to: waits for the download to end, and tries even
+    /// if the last one failed. Calls `finished` once, with nil if the sticker can't be had.
+    func download(hash: String, finished: @escaping (URL?) -> Void) {
+        if let file = self.cachedFile(hash: hash) {
+            finished(file)
+            return
+        }
+        if let download = self.downloads[hash] {
+            download.finishListeners.append(finished)
+            return
+        }
+        let download = Download()
+        download.finishListeners.append(finished)
+        self.downloads[hash] = download
+        // A chat that wants the same sticker meanwhile waits no longer than usual.
+        DispatchQueue.main.asyncAfter(deadline: .now() + EmotionStickerCache.maxPlaybackWait) {
+            self.settle(download, file: nil)
+        }
+        self.start(download, hash: hash)
+    }
+
+    private func start(_ download: Download, hash: String) {
         let target = self.fileURL(hash: hash)
         let directory = self.directory
-        self.session.downloadTask(with: self.backendURL.appendingPathComponent("s/\(hash).mp4")) { temporaryFile, response, _ in
+        self.session.downloadTask(with: EmotionBackend.url.appendingPathComponent("s/\(hash).mp4")) { temporaryFile, response, _ in
             // The temporary file is deleted when this returns, so it's moved here and not on the main thread.
             let outcome = EmotionStickerCache.store(temporaryFile: temporaryFile, response: response, target: target, directory: directory)
             DispatchQueue.main.async {
@@ -105,7 +118,11 @@ public final class EmotionStickerCache {
                 if outcome == .failed {
                     self.lastNetworkFailure = now
                 }
-                self.settle(download, file: outcome == .stored ? target : nil)
+                let file = outcome == .stored ? target : nil
+                self.settle(download, file: file)
+                for listener in download.finishListeners {
+                    listener(file)
+                }
             }
         }.resume()
     }

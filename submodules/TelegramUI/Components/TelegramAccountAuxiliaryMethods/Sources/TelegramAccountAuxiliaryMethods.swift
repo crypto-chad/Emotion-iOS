@@ -16,6 +16,7 @@ import FetchVideoMediaResource
 import FetchAudioMediaResource
 import Display
 import UIKit
+import Emotion
 
 private func videoPipelineSettings(transaction: Transaction) -> (useModernPipeline: Bool, useStreamingStoryVideoWriter: Bool, useStreamingChatVideoWriter: Bool) {
     let appConfig = currentAppConfiguration(transaction: transaction)
@@ -152,6 +153,10 @@ public func makeTelegramAccountAuxiliaryMethods(uploadInBackground: ((Postbox, M
     }, fetchResourceMediaReferenceHash: { resource in
         if let resource = resource as? VideoLibraryMediaResource {
             return fetchVideoLibraryMediaResourceHash(resource: resource)
+        }
+        // Lets Telegram send its own copy of a sound sticker that this account has sent before.
+        if let resource = resource as? LocalFileReferenceMediaResource {
+            return .single(EmotionStickerSender.referenceHash(localFilePath: resource.localFilePath))
         }
         return .single(nil)
     }, prepareSecretThumbnailData: { data in

@@ -159,7 +159,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             return
         }
         let videoView: EmotionStickerVideoView
-        if let current = self.emotionVideoView, current.shows(sticker: sticker, message: item.message, context: item.context) {
+        if let current = self.emotionVideoView, current.update(sticker: sticker, message: item.message, context: item.context) {
             videoView = current
         } else {
             self.removeEmotionVideo()

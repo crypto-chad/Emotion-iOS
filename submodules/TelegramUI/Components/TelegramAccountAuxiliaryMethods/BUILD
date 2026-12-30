@@ -11,6 +11,7 @@ swift_library(
     ],
     deps = [
         "//submodules/Display",
+        "//submodules/Emotion",
         "//submodules/TelegramCore",
         "//submodules/Postbox",
         "//submodules/MediaResources",

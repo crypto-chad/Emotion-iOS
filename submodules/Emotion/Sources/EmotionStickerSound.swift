@@ -32,7 +32,8 @@ public struct EmotionStickerMessage: Equatable {
 ///
 /// A received sticker plays its sound by itself once, the first time the user sees it; after that only a tap plays
 /// it. When several arrive together only the newest does: each chat remembers the newest sticker heard there, and
-/// anything older counts as heard. Only one sticker sounds at a time.
+/// anything older counts as heard. The user's own sticker plays its sound once when it's sent. Only one sticker sounds
+/// at a time.
 ///
 /// Main thread only, except `noteInHistory`.
 public final class EmotionStickerSound {
@@ -49,6 +50,18 @@ public final class EmotionStickerSound {
     /// How much of a sticker must be on screen for it to count as seen.
     private static let minVisibleFraction: CGFloat = 0.5
 
+    /// How long the user's own sticker may take to appear in the chat and still be heard.
+    private static let ownStickerWait: Double = 10.0
+
+    /// A sticker the user is sending, until its sound starts.
+    private struct OwnSticker {
+        let chat: EmotionStickerMessage.Chat
+        let hash: String
+        /// The user's earlier messages with the same sticker mustn't play instead.
+        let shownBefore: Set<UInt32>
+        let deadline: Double
+    }
+
     /// Debug tests listen here.
     var onEvent: ((Event) -> Void)?
 
@@ -59,6 +72,7 @@ public final class EmotionStickerSound {
     private var playIndex = 0
     private let audioSessionDisposable = MetaDisposable()
     private var autoplayIsScheduled = false
+    private var ownSticker: OwnSticker?
 
     private let newestReceived = Atomic<[EmotionStickerMessage.Chat: Int32]>(value: [:])
 
@@ -105,6 +119,16 @@ public final class EmotionStickerSound {
         }
     }
 
+    /// Call right before sending a sticker to a chat: its sound plays once when it appears there.
+    public func willSend(hash: String, to peerId: EnginePeer.Id, context: AccountContext) {
+        self.ownSticker = OwnSticker(
+            chat: EmotionStickerMessage.Chat(accountId: context.account.id.int64, peerId: peerId.toInt64()),
+            hash: hash,
+            shownBefore: Set(self.views.allObjects.map { $0.stableId }),
+            deadline: ProcessInfo.processInfo.systemUptime + EmotionStickerSound.ownStickerWait
+        )
+    }
+
     // MARK: Playing
 
     /// Called whenever a sticker may have become the one to play by itself.
@@ -122,6 +146,18 @@ public final class EmotionStickerSound {
     private func autoplay() {
         guard UIApplication.shared.applicationState == .active else {
             return
+        }
+        if let own = self.ownSticker {
+            if ProcessInfo.processInfo.systemUptime > own.deadline {
+                self.ownSticker = nil
+            } else if let view = self.visibleViews.first(where: { view in
+                return view.isReady && view.visibleFraction >= EmotionStickerSound.minVisibleFraction && view.message.chat == own.chat
+                    && view.sticker.hash == own.hash && !own.shownBefore.contains(view.stableId)
+            }) {
+                self.ownSticker = nil
+                self.play(view, byTap: false)
+                return
+            }
         }
         let newestReceived = self.newestReceived.with { $0 }
         guard let view = self.visibleViews.first(where: { view in

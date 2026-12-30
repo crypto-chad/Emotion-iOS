@@ -21,10 +21,15 @@ public final class EmotionStickerVideoView: UIView {
     /// A sticker's view can be gone for a moment while the chat rearranges its messages.
     private static let hideDelay: Double = 0.3
 
-    public let message: EmotionStickerMessage
+    public private(set) var message: EmotionStickerMessage
     private let context: AccountContext
-    private let sticker: EmotionSticker
-    private let rawMessage: EngineRawMessage
+    private(set) var sticker: EmotionSticker
+    private var rawMessage: EngineRawMessage
+
+    /// Stays the same when a message that was being sent gets its final id.
+    var stableId: UInt32 {
+        return self.rawMessage.stableId
+    }
 
     var sharedContext: SharedAccountContext {
         return self.context.sharedContext
@@ -116,9 +121,21 @@ public final class EmotionStickerVideoView: UIView {
         }
     }
 
-    /// Whether this view can stay for a message that was updated.
-    public func shows(sticker: EmotionSticker, message: EngineRawMessage, context: AccountContext) -> Bool {
-        return self.sticker.file.fileId == sticker.file.fileId && self.message == EmotionStickerMessage(message: message, context: context)
+    /// Takes over a message that was updated. False if it's another sticker, which needs a view of its own.
+    ///
+    /// The user's own sticker changes its id and its file once Telegram has it. Its view stays, so that the picture
+    /// doesn't blink and the sound isn't cut off.
+    public func update(sticker: EmotionSticker, message: EngineRawMessage, context: AccountContext) -> Bool {
+        let updated = EmotionStickerMessage(message: message, context: context)
+        let isSameFile = self.sticker.file.fileId == sticker.file.fileId
+        let isSameSticker = self.sticker.hash != nil && self.sticker.hash == sticker.hash
+        guard (isSameFile && self.message == updated) || (isSameSticker && self.stableId == message.stableId && self.message.chat == updated.chat) else {
+            return false
+        }
+        self.message = updated
+        self.sticker = sticker
+        self.rawMessage = message
+        return true
     }
 
     override public func layoutSubviews() {
